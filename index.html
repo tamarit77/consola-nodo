@@ -121,7 +121,23 @@
   <!-- 5. Acciones -->
   <section class="panel">
     <h2>5. Acciones (con la llave)</h2>
-    <h3 style="font-size:16px;margin:8px 0">Vincular con el monitor</h3>
+    <h3 style="font-size:16px;margin:8px 0">Tipo de nodo</h3>
+    <p class="nota">Según lo que tiene conectado. Cambiar de un tipo a otro <b>borra la vinculación y la configuración</b>:
+      después hay que vincularlo de nuevo. Necesita el firmware 1.8.25 o más nuevo.</p>
+    <div class="fila">
+      <label for="selTipo" class="muted">Tipo:</label>
+      <select id="selTipo" style="font:inherit;min-height:48px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text)">
+        <option value="1">Sentina</option>
+        <option value="2">Energía</option>
+        <option value="3">Gases (en desarrollo)</option>
+        <option value="5">Líquido: tanques (en desarrollo)</option>
+        <option value="4">Anemómetro (en desarrollo)</option>
+      </select>
+      <button id="btnTipo" disabled>Guardar tipo</button>
+    </div>
+    <p id="estadoTipo" class="muted"></p>
+
+    <h3 style="font-size:16px;margin:16px 0 8px">Vincular con el monitor</h3>
     <p class="nota">Primero poné el monitor en <b>Vincular</b> (tenés 30 s) y después tocá este botón. El nodo busca al monitor en todos los canales durante 60 s.</p>
     <div class="fila">
       <button id="btnVincular" disabled>Vincular</button>
@@ -166,7 +182,7 @@
       <div id="log"></div>
     </details>
   </section>
-  <p class="nota" id="pie">Consola del nodo 1.0 · para nodos 1.8.24 o más nuevos</p>
+  <p class="nota" id="pie">Consola del nodo 1.1 · para nodos 1.8.24 o más nuevos (tipo de nodo: 1.8.25)</p>
 </main>
 
 <script>
@@ -176,6 +192,7 @@ const esAndroid = /Android/i.test(navigator.userAgent);
 const hayWebSerial = "serial" in navigator && !esAndroid;
 const hayWebUsb = "usb" in navigator;
 const VID_ESPRESSIF = 0x303a;
+const NOMBRES_TIPO = { 1: "Sentina", 2: "Energía", 3: "Gases", 4: "Anemómetro", 5: "Líquido (tanques)" };
 
 let tr = null;               // transporte abierto: { tipo, escribir(bytes), cerrar() }
 let quiereConexion = false;  // el usuario no tocó Desconectar: si se cae, se reconecta solo
@@ -384,12 +401,14 @@ function mostrarInfo(r) {
   info = r;
   msg($("estadoConexion"), `Conectado (${tr ? tr.tipo : ""}).`, "ok");
   const v = $("estadoVinculo");
-  v.innerHTML = r.vinculado
+  v.innerHTML = !r.tipo
+    ? `<span class="etiqueta warn">SIN TIPO</span> Elegí el tipo de nodo (paso 5) para que empiece a funcionar.`
+    : r.vinculado
     ? `<span class="etiqueta ok ok">VINCULADO</span> al monitor <span class="mono">${r.monitor}</span>, canal ${r.canal}`
     : `<span class="etiqueta warn">SIN VINCULAR</span> No manda datos a ningún monitor.`;
   v.className = "";
   const filas = [
-    ["Tipo", `${r.tipo_nombre} (tipo ${r.tipo})`],
+    ["Tipo", r.tipo ? `${NOMBRES_TIPO[r.tipo] || r.tipo_nombre} (tipo ${r.tipo})` : "sin tipo"],
     ["Firmware", r.version],
     ["Placa", r.placa],
     ["MAC del nodo", r.mac.replace(/(..)(?!$)/g, "$1:")],
@@ -404,6 +423,7 @@ function mostrarInfo(r) {
     filas.push(["Tope", r.tope_min === null ? "sin tope" : `${r.tope_min} min`]);
   }
   $("datosNodo").innerHTML = filas.map(([k, x]) => `<dt>${k}</dt><dd>${x ?? "—"}</dd>`).join("");
+  if (r.tipo) $("selTipo").value = String(r.tipo);
   $("bloqueReles").classList.toggle("oculto", !r.salidas);
   sesion = !!r.sesion;
   permisoTotal = r.permiso === "total";
@@ -443,10 +463,12 @@ function actualizarBotones() {
   $("btnEntrar").disabled = !(con && llavePrivada && !sesion);
   $("btnSalir").disabled = !(con && sesion);
   const puede = con && sesion && permisoTotal && !ocupado;
-  ["btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).disabled = !puede);
+  ["btnTipo", "btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).disabled = !puede);
+  // Sin tipo, vincular no sirve (el nodo no funciona hasta elegirlo)
+  if (puede && info && !info.tipo) $("btnVincular").disabled = true;
   $("btnTerminar").disabled = !con || ocupado;
   const motivo = !con ? "Primero conectá el nodo." : !sesion ? "Entrá con tu llave de técnico (paso 4)." : !permisoTotal ? "Tu llave es de solo lectura." : "";
-  ["btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).title = motivo);
+  ["btnTipo", "btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).title = motivo);
 }
 
 // ---------- Llave ----------
@@ -493,6 +515,18 @@ $("btnVincular").onclick = async () => {
   } catch (e) { msg($("estadoVincular"), "No se vinculó: " + e.message, "err"); }
   ocupado = false;
   try { mostrarInfo(await enviar({ cmd: "info" }, "info")); } catch (e) { actualizarBotones(); }
+};
+
+$("btnTipo").onclick = async () => {
+  const n = Number($("selTipo").value);
+  if (info && info.tipo === n) { msg($("estadoTipo"), `Ya es ${NOMBRES_TIPO[n]}.`, "ok"); return; }
+  if (info && info.tipo && !confirm(`¿Cambiar el nodo de ${NOMBRES_TIPO[info.tipo]} a ${NOMBRES_TIPO[n]}? Se borran la vinculación y la configuración, y después hay que vincularlo de nuevo.`)) return;
+  try {
+    const r = await enviar({ cmd: "tipo", n }, "tipo");
+    msg($("estadoTipo"), `Listo: el nodo ahora es ${NOMBRES_TIPO[n]}${r.borro_config ? " (se borraron la vinculación y la configuración)" : ""}. Se está reiniciando: la página se reconecta sola.`, "ok");
+  } catch (e) {
+    msg($("estadoTipo"), "No se pudo: " + e.message + (/desconocido/i.test(e.message) ? " (hace falta el firmware 1.8.25)" : ""), "err");
+  }
 };
 
 async function rele(n, on) {
