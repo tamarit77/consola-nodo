@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consola del nodo</title>
+<!--
+  Consola del técnico para los nodos NautiControl (firmware 1.8.24 o más nuevo).
+  - PC o laptop: abrir con Chrome o Edge (doble clic). Usa el puerto COM (Web Serial).
+  - Tablet o celular Android: Chrome, con un cable USB-C a USB-C. Usa USB directo (WebUSB).
+    En Android la página tiene que abrirse desde una dirección https (no como archivo).
+  - iPhone / iPad: no se puede (Safari no deja que una página hable por USB).
+  Ver es libre; cambiar algo pide la llave de técnico con permiso total (las mismas
+  llaves que el monitor). La llave privada NUNCA se guarda en esta página: se carga
+  desde su archivo cada vez.
+  Protocolo: ver Tecnico_USB.ino en la carpeta del nodo.
+-->
+<style>
+  :root {
+    --bg: #f4f6f8; --panel: #ffffff; --text: #212121; --muted: #616161; --line: #e0e0e0;
+    --accent: #1976d2; --accent-text: #ffffff; --ok: #2e7d32; --err: #d32f2f;
+    --warn-bg: #ff9800; --warn-text: #212121; --code: #eef2f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12171d; --panel: #1b222a; --text: #e3e8ee; --muted: #a3adb8; --line: #2c3640;
+      --accent: #64a8f0; --accent-text: #0d1a28; --ok: #6cc070; --err: #ef6b6b;
+      --warn-bg: #f0a030; --warn-text: #1a1a1a; --code: #232c36;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 16px 12px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+           padding: 16px; margin-bottom: 16px; }
+  .fila { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button { font: inherit; min-height: 48px; min-width: 100px; padding: 8px 16px; border-radius: 8px;
+           border: 2px solid var(--accent); background: var(--accent); color: var(--accent-text); cursor: pointer; }
+  button.sec { background: transparent; color: var(--accent); }
+  button.peligro { border-color: var(--err); background: transparent; color: var(--err); }
+  button:disabled { opacity: .4; cursor: default; }
+  .estado { font-weight: 700; }
+  .ok { color: var(--ok); } .err { color: var(--err); } .muted { color: var(--muted); }
+  .etiqueta { display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: 700; }
+  .etiqueta.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .etiqueta.ok { background: transparent; border: 2px solid var(--ok); }
+  .etiqueta.err { background: transparent; border: 2px solid var(--err); }
+  .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 14px; }
+  .nota { font-size: 14px; color: var(--muted); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-weight: 600; }
+  .grande { font-size: 26px; font-weight: 700; }
+  .medidas { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .medida { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .medida .nombre { color: var(--muted); font-size: 14px; }
+  #log { height: 220px; overflow: auto; background: var(--code); border-radius: 6px; padding: 8px;
+         white-space: pre-wrap; font-family: Consolas, monospace; font-size: 12px; }
+  .oculto { display: none !important; }
+  label.chk { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; }
+  label.chk input { width: 22px; height: 22px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Consola del nodo</h1>
+  <p class="sub">NautiControl: ver el estado de un nodo y, con la llave de técnico, vincularlo, probar sus relés o volverlo a fábrica. Por cable USB.</p>
+
+  <div id="sinUsb" class="panel oculto">
+    <span class="err estado">Este navegador no puede hablar por USB.</span>
+    Usá <b>Chrome</b> o <b>Edge</b> en una PC, o <b>Chrome</b> en una tablet o celular Android.
+    En Android, abrí la página desde su dirección <b>https</b>, no como archivo.
+  </div>
+
+  <!-- 1. Conexión -->
+  <section class="panel">
+    <h2>1. Conectar el nodo</h2>
+    <p class="nota">Enchufá el nodo por USB y tocá <b>Conectar</b> dentro del minuto: el nodo escucha la terminal solo
+      el primer minuto después de enchufarlo (el LED da un destello por segundo). Cuando la terminal se conecta, el LED queda prendido fijo.</p>
+    <div class="fila">
+      <button id="btnConectar">Conectar</button>
+      <button id="btnDesconectar" class="sec" disabled>Desconectar</button>
+    </div>
+    <p id="estadoConexion" class="muted">Sin conectar.</p>
+  </section>
+
+  <!-- 2. Estado -->
+  <section class="panel">
+    <h2>2. Estado del nodo</h2>
+    <p id="estadoVinculo" class="muted">—</p>
+    <dl id="datosNodo"><dt>Nodo</dt><dd>—</dd></dl>
+  </section>
+
+  <!-- 3. Mediciones -->
+  <section class="panel">
+    <div class="fila" style="justify-content:space-between">
+      <h2 style="margin:0">3. Mediciones en vivo</h2>
+      <label class="chk"><input type="checkbox" id="chkVivo" checked> Actualizar cada 2 s</label>
+    </div>
+    <div id="medidas" class="medidas"><div class="muted">—</div></div>
+  </section>
+
+  <!-- 4. Llave -->
+  <section class="panel">
+    <h2>4. Llave de técnico</h2>
+    <p class="nota">Para cambiar algo. Es la misma llave que usás con el monitor (archivo <span class="mono">llave_tecnico_….json</span>).</p>
+    <div class="fila">
+      <input type="file" id="archivoLlave" accept=".json,application/json" class="oculto">
+      <button class="sec" id="btnElegirLlave">Cargar mi llave…</button>
+      <button id="btnEntrar" disabled>Entrar</button>
+      <button id="btnSalir" class="sec" disabled>Salir</button>
+    </div>
+    <p id="estadoLlave" class="muted">Sin llave cargada.</p>
+    <p id="estadoSesion" class="muted"></p>
+  </section>
+
+  <!-- 5. Acciones -->
+  <section class="panel">
+    <h2>5. Acciones (con la llave)</h2>
+    <h3 style="font-size:16px;margin:8px 0">Vincular con el monitor</h3>
+    <p class="nota">Primero poné el monitor en <b>Vincular</b> (tenés 30 s) y después tocá este botón. El nodo busca al monitor en todos los canales durante 60 s.</p>
+    <div class="fila">
+      <button id="btnVincular" disabled>Vincular</button>
+    </div>
+    <p id="estadoVincular" class="muted"></p>
+
+    <div id="bloqueReles">
+      <h3 style="font-size:16px;margin:16px 0 8px">Probar los relés</h3>
+      <p class="nota">Se prenden o se apagan a mano para probar el cableado. Al terminar, vuelven a mandar las reglas que tiene configuradas.</p>
+      <div class="fila">
+        <button id="btnR1on" class="sec" disabled>Prender relé 1</button>
+        <button id="btnR1off" class="sec" disabled>Apagar relé 1</button>
+      </div>
+      <div class="fila" style="margin-top:10px">
+        <button id="btnR2on" class="sec" disabled>Prender relé 2</button>
+        <button id="btnR2off" class="sec" disabled>Apagar relé 2</button>
+      </div>
+      <p id="estadoReles" class="muted"></p>
+    </div>
+
+    <h3 style="font-size:16px;margin:16px 0 8px">Volver a fábrica</h3>
+    <p class="nota">Borra la vinculación y toda la configuración (canal, intervalo, reglas, umbrales). Es lo mismo que los 3 encendidos seguidos.</p>
+    <div class="fila">
+      <button id="btnFabrica" class="peligro" disabled>Volver a fábrica</button>
+    </div>
+    <p id="estadoFabrica" class="muted"></p>
+  </section>
+
+  <!-- 6. Terminar -->
+  <section class="panel">
+    <h2>6. Terminar</h2>
+    <p class="nota">El nodo se reinicia y sigue su ciclo normal (mide, envía y duerme). Si no tocás nada, sale solo a los 10 min.</p>
+    <div class="fila">
+      <button id="btnTerminar" class="sec" disabled>Terminar y dejar el nodo funcionando</button>
+    </div>
+  </section>
+
+  <!-- 7. Mensajes -->
+  <section class="panel">
+    <details>
+      <summary>Mensajes del nodo (Serial)</summary>
+      <div id="log"></div>
+    </details>
+  </section>
+  <p class="nota" id="pie">Consola del nodo 1.0 · para nodos 1.8.24 o más nuevos</p>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esAndroid = /Android/i.test(navigator.userAgent);
+const hayWebSerial = "serial" in navigator && !esAndroid;
+const hayWebUsb = "usb" in navigator;
+const VID_ESPRESSIF = 0x303a;
+
+let tr = null;               // transporte abierto: { tipo, escribir(bytes), cerrar() }
+let quiereConexion = false;  // el usuario no tocó Desconectar: si se cae, se reconecta solo
+let ultimoPuerto = null, ultimoUsb = null;
+let llavePrivada = null, nombreLlave = "";
+let info = null, sesion = false, permisoTotal = false;
+let pendiente = null;        // un solo comando a la vez
+let cola = Promise.resolve();
+let timerVivo = null, ocupado = false;
+
+if (!hayWebSerial && !hayWebUsb) $("sinUsb").classList.remove("oculto");
+
+// ---------- Utilidades ----------
+const aHex = (buf) => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, "0")).join("");
+const deB64 = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const num = (x, dec) => (typeof x === "number" ? x.toLocaleString("es-AR", { minimumFractionDigits: dec, maximumFractionDigits: dec }) : "—");
+function log(txt) {
+  const el = $("log");
+  el.textContent += txt + "\n";
+  if (el.textContent.length > 60000) el.textContent = el.textContent.slice(-40000);
+  el.scrollTop = el.scrollHeight;
+}
+function msg(el, txt, clase) { el.textContent = txt; el.className = clase || "muted"; }
+const esperar = (ms) => new Promise(r => setTimeout(r, ms));
+
+// ---------- Recepción de renglones ----------
+let resto = "";
+const dec = new TextDecoder();
+function llegaron(bytes) {
+  resto += dec.decode(bytes, { stream: true });
+  let i;
+  while ((i = resto.indexOf("\n")) >= 0) {
+    const renglon = resto.slice(0, i).replace(/\r$/, "");
+    resto = resto.slice(i + 1);
+    recibir(renglon);
+  }
+  if (resto.length > 4096) resto = "";
+}
+function recibir(renglon) {
+  // La respuesta puede venir pegada a un renglón de debug que perdió su salto de línea
+  const k = renglon.indexOf("@nc> ");
+  if (k < 0) { if (renglon.trim()) log(renglon); return; }
+  if (k > 0) log(renglon.slice(0, k));
+  let r;
+  try { r = JSON.parse(renglon.slice(k + 5)); } catch (e) { log("[página] Respuesta ilegible: " + renglon); return; }
+  const p = pendiente;
+  if (!p) return;
+  if (!r.ok) { pendiente = null; clearTimeout(p.timer); p.rechazar(new Error(r.error || "error")); return; }
+  if (r.cmd !== p.espera) return;
+  pendiente = null; clearTimeout(p.timer); p.resolver(r);
+}
+
+// Manda un comando y espera la respuesta. Los comandos van de a uno (cola).
+function enviar(obj, espera, ms = 5000) {
+  const tarea = cola.then(() => new Promise(async (resolver, rechazar) => {
+    if (!tr) { rechazar(new Error("El nodo no está conectado")); return; }
+    const p = { espera, resolver, rechazar };
+    p.timer = setTimeout(() => { if (pendiente === p) pendiente = null; rechazar(new Error("El nodo no contestó")); }, ms);
+    pendiente = p;
+    try { await tr.escribir(new TextEncoder().encode("@nc " + JSON.stringify(obj) + "\n")); }
+    catch (e) { clearTimeout(p.timer); pendiente = null; rechazar(e); }
+  }));
+  cola = tarea.catch(() => {});
+  return tarea;
+}
+
+// ---------- Transporte 1: Web Serial (PC) ----------
+async function abrirSerial(puerto) {
+  await puerto.open({ baudRate: 115200, bufferSize: 8192 });
+  // RTS primero y después DTR (igual que la consola del monitor)
+  try { await puerto.setSignals({ requestToSend: false }); await puerto.setSignals({ dataTerminalReady: false }); } catch (e) {}
+  const escritor = puerto.writable.getWriter();
+  const lector = puerto.readable.getReader();
+  const t = {
+    tipo: "puerto serie",
+    escribir: (b) => escritor.write(b),
+    cerrar: async () => { try { await lector.cancel(); } catch (e) {} try { escritor.releaseLock(); } catch (e) {}
+                          try { lector.releaseLock(); } catch (e) {} try { await puerto.close(); } catch (e) {} }
+  };
+  (async () => {
+    try { while (true) { const { value, done } = await lector.read(); if (done) break; if (value) llegaron(value); } }
+    catch (e) { log("[página] Lectura cortada: " + e.message); }
+    if (tr === t) seCayo();
+  })();
+  ultimoPuerto = puerto;
+  return t;
+}
+
+// ---------- Transporte 2: WebUSB (Android) ----------
+// El nodo (ESP32-C6 o C3) es un puerto serie USB estándar (CDC-ACM): la página
+// habla directo con sus dos interfaces, sin driver.
+async function abrirUsb(dev) {
+  await dev.open();
+  if (!dev.configuration) await dev.selectConfiguration(1);
+  let com = null, datos = null;
+  for (const itf of dev.configuration.interfaces) {
+    const c = itf.alternates[0].interfaceClass;
+    if (c === 0x02 && !com) com = itf;
+    if (c === 0x0a && !datos) datos = itf;
+  }
+  if (!datos) throw new Error("el equipo no tiene un puerto serie USB");
+  if (com) { try { await dev.claimInterface(com.interfaceNumber); } catch (e) { com = null; } }
+  await dev.claimInterface(datos.interfaceNumber);
+  const eps = datos.alternates[0].endpoints;
+  const epIn = eps.find(e => e.direction === "in").endpointNumber;
+  const epOut = eps.find(e => e.direction === "out").endpointNumber;
+  const idx = com ? com.interfaceNumber : datos.interfaceNumber;
+  try {   // 115200 8N1, DTR y RTS abajo
+    await dev.controlTransferOut({ requestType: "class", recipient: "interface", request: 0x20, value: 0, index: idx },
+                                 new Uint8Array([0x00, 0xc2, 0x01, 0x00, 0, 0, 8]));
+    await dev.controlTransferOut({ requestType: "class", recipient: "interface", request: 0x22, value: 0, index: idx });
+  } catch (e) { log("[página] Aviso: " + e.message); }
+  let abierto = true;
+  const t = {
+    tipo: "USB directo",
+    escribir: async (b) => { await dev.transferOut(epOut, b); },
+    cerrar: async () => { abierto = false; try { await dev.close(); } catch (e) {} }
+  };
+  (async () => {
+    try {
+      while (abierto) {
+        const r = await dev.transferIn(epIn, 64);
+        if (r.data && r.data.byteLength) llegaron(new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength));
+      }
+    } catch (e) { if (abierto) log("[página] Lectura cortada: " + e.message); }
+    if (tr === t) seCayo();
+  })();
+  ultimoUsb = dev;
+  return t;
+}
+
+// ---------- Conectar, reconectar, desconectar ----------
+$("btnConectar").onclick = async () => {
+  try {
+    let t;
+    if (hayWebSerial) {
+      t = await abrirSerial(await navigator.serial.requestPort());
+    } else if (hayWebUsb) {
+      t = await abrirUsb(await navigator.usb.requestDevice({ filters: [{ vendorId: VID_ESPRESSIF }] }));
+    } else return;
+    quiereConexion = true;
+    await conectado(t);
+  } catch (e) {
+    if (e.name === "NotFoundError") msg($("estadoConexion"), "No elegiste ningún nodo. ¿Está enchufado? Si se durmió, desenchufalo y enchufalo de nuevo.", "err");
+    else msg($("estadoConexion"), "No se pudo conectar: " + e.message, "err");
+  }
+};
+
+async function conectado(t) {
+  tr = t;
+  resto = "";
+  $("btnConectar").disabled = true; $("btnDesconectar").disabled = false;
+  msg($("estadoConexion"), `Conectado (${t.tipo}). Esperando al nodo…`, "ok");
+  // El nodo puede estar reiniciándose (abrir el puerto a veces lo reinicia): se insiste un minuto
+  const hasta = Date.now() + 70000;
+  while (tr === t && Date.now() < hasta) {
+    try { mostrarInfo(await enviar({ cmd: "info" }, "info", 2500)); arrancarVivo(); return; }
+    catch (e) {
+      msg($("estadoConexion"), `Conectado (${t.tipo}). El nodo todavía no contesta… (${Math.ceil((hasta - Date.now()) / 1000)} s)`, "muted");
+      await esperar(500);
+    }
+  }
+  if (tr === t) msg($("estadoConexion"), "El nodo no contesta. ¿Tiene el firmware 1.8.24 o más nuevo? Desenchufalo, enchufalo y tocá Conectar dentro del minuto.", "err");
+}
+
+function seCayo() {
+  tr = null; pararVivo();
+  if (pendiente) { clearTimeout(pendiente.timer); pendiente.rechazar(new Error("Se cortó la conexión")); pendiente = null; }
+  sesion = false; permisoTotal = false;
+  actualizarBotones();
+  if (quiereConexion) msg($("estadoConexion"), "Se cortó la conexión (el nodo se reinició o se desenchufó). Esperando a que vuelva…", "muted");
+  else { msg($("estadoConexion"), "Desconectado."); $("btnConectar").disabled = false; $("btnDesconectar").disabled = true; }
+}
+
+// Si el nodo se reinicia (por ejemplo, después de volver a fábrica), vuelve a aparecer: se reabre solo
+if (hayWebSerial) navigator.serial.addEventListener("connect", async (ev) => {
+  if (!quiereConexion || tr) return;
+  await esperar(300);
+  try { await conectado(await abrirSerial(ev.target)); } catch (e) { log("[página] No se pudo reabrir: " + e.message); }
+});
+if (hayWebUsb) navigator.usb.addEventListener("connect", async (ev) => {
+  if (!quiereConexion || tr || ev.device.vendorId !== VID_ESPRESSIF) return;
+  await esperar(300);
+  try { await conectado(await abrirUsb(ev.device)); } catch (e) { log("[página] No se pudo reabrir: " + e.message); }
+});
+
+$("btnDesconectar").onclick = desconectar;
+async function desconectar() {
+  quiereConexion = false;
+  pararVivo();
+  try { if (sesion) await enviar({ cmd: "salir" }, "info", 1500); } catch (e) {}
+  const t = tr; tr = null;
+  if (t) await t.cerrar();
+  sesion = false; permisoTotal = false;
+  $("btnConectar").disabled = false; $("btnDesconectar").disabled = true;
+  msg($("estadoConexion"), "Desconectado. El nodo sigue en la consola hasta 10 min; para que siga su ciclo normal, usá Terminar.");
+  actualizarBotones();
+}
+
+// ---------- Estado ----------
+function textoIntervalo(s) {
+  if (typeof s !== "number") return "—";
+  return s >= 60 && s % 60 === 0 ? `${s / 60} min` : `${s} s`;
+}
+function mostrarInfo(r) {
+  info = r;
+  msg($("estadoConexion"), `Conectado (${tr ? tr.tipo : ""}).`, "ok");
+  const v = $("estadoVinculo");
+  v.innerHTML = r.vinculado
+    ? `<span class="etiqueta ok ok">VINCULADO</span> al monitor <span class="mono">${r.monitor}</span>, canal ${r.canal}`
+    : `<span class="etiqueta warn">SIN VINCULAR</span> No manda datos a ningún monitor.`;
+  v.className = "";
+  const filas = [
+    ["Tipo", `${r.tipo_nombre} (tipo ${r.tipo})`],
+    ["Firmware", r.version],
+    ["Placa", r.placa],
+    ["MAC del nodo", r.mac.replace(/(..)(?!$)/g, "$1:")],
+    ["Intervalo de envío", textoIntervalo(r.intervalo_seg)],
+    ["Configuración del monitor", r.cfg_version ? `versión ${r.cfg_version}` : "sin recibir (valores de fábrica)"],
+  ];
+  if (r.salidas) { filas.push(["Relé 1", r.regla1]); filas.push(["Relé 2", r.regla2]); }
+  if (r.tipo === 2) {
+    filas.push(["Tensión baja", `batería 1: ${num(r.umbral_bajo1, 1)} V · batería 2: ${num(r.umbral_bajo2, 1)} V`]);
+    filas.push(["Recupera", `${num(r.umbral_recupera, 1)} V`]);
+    filas.push(["Tiempo sostenido", `${r.sostenido_min} min`]);
+    filas.push(["Tope", r.tope_min === null ? "sin tope" : `${r.tope_min} min`]);
+  }
+  $("datosNodo").innerHTML = filas.map(([k, x]) => `<dt>${k}</dt><dd>${x ?? "—"}</dd>`).join("");
+  $("bloqueReles").classList.toggle("oculto", !r.salidas);
+  sesion = !!r.sesion;
+  permisoTotal = r.permiso === "total";
+  msg($("estadoSesion"), sesion ? `Adentro como ${r.tecnico} (${permisoTotal ? "puede cambiar todo" : "solo lectura"}). La sesión se cierra a los 15 min sin uso.` : "", sesion ? "ok" : "muted");
+  actualizarBotones();
+}
+
+function mostrarMedidas(m) {
+  const cajas = [];
+  const caja = (nombre, valor, extra) => `<div class="medida"><div class="nombre">${nombre}</div><div class="grande">${valor}</div>${extra ? `<div class="nota">${extra}</div>` : ""}</div>`;
+  if ("bat1_v" in m) {
+    cajas.push(caja("Batería 1", `${num(m.bat1_v, 2)} V`, `en el pin: ${m.pin1_mv} mV`));
+    cajas.push(caja("Batería 2", `${num(m.bat2_v, 2)} V`, `en el pin: ${m.pin2_mv} mV`));
+  } else if ("agua1" in m) {
+    cajas.push(caja("Sensor de agua 1", m.agua1 ? '<span class="err">AGUA</span>' : "seco"));
+    cajas.push(caja("Sensor de agua 2", m.agua2 ? '<span class="err">AGUA</span>' : "seco"));
+  } else {
+    cajas.push(caja("Entrada 1", num(m.val1, 2)));
+    cajas.push(caja("Entrada 2", num(m.val2, 2)));
+  }
+  if (info && info.salidas) {
+    cajas.push(caja("Relé 1", m.rele1 ? "PRENDIDO" : "apagado", m.rele1_manual ? "puesto a mano (prueba)" : "lo manda la regla"));
+    cajas.push(caja("Relé 2", m.rele2 ? "PRENDIDO" : "apagado", m.rele2_manual ? "puesto a mano (prueba)" : "lo manda la regla"));
+  }
+  $("medidas").innerHTML = cajas.join("");
+}
+
+async function medirUnaVez() {
+  if (!tr || ocupado) return;
+  try { mostrarMedidas(await enviar({ cmd: "medir" }, "medir", 3000)); } catch (e) {}
+}
+function arrancarVivo() { pararVivo(); medirUnaVez(); timerVivo = setInterval(() => { if ($("chkVivo").checked) medirUnaVez(); }, 2000); }
+function pararVivo() { if (timerVivo) clearInterval(timerVivo); timerVivo = null; }
+
+function actualizarBotones() {
+  const con = !!tr && !!info;
+  $("btnEntrar").disabled = !(con && llavePrivada && !sesion);
+  $("btnSalir").disabled = !(con && sesion);
+  const puede = con && sesion && permisoTotal && !ocupado;
+  ["btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).disabled = !puede);
+  $("btnTerminar").disabled = !con || ocupado;
+  const motivo = !con ? "Primero conectá el nodo." : !sesion ? "Entrá con tu llave de técnico (paso 4)." : !permisoTotal ? "Tu llave es de solo lectura." : "";
+  ["btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).title = motivo);
+}
+
+// ---------- Llave ----------
+$("btnElegirLlave").onclick = (e) => { e.preventDefault(); $("archivoLlave").click(); };
+$("archivoLlave").onchange = async () => {
+  const f = $("archivoLlave").files[0];
+  if (!f) return;
+  try {
+    const k = JSON.parse(await f.text());
+    const alg = { name: "ECDSA", namedCurve: "P-256" };
+    if (k.privada_jwk) llavePrivada = await crypto.subtle.importKey("jwk", k.privada_jwk, alg, false, ["sign"]);
+    else if (k.privada_pkcs8) llavePrivada = await crypto.subtle.importKey("pkcs8", deB64(k.privada_pkcs8), alg, false, ["sign"]);
+    else throw new Error("el archivo no tiene una llave privada");
+    nombreLlave = k.nombre || f.name;
+    msg($("estadoLlave"), `Llave cargada: ${nombreLlave}`, "ok");
+  } catch (e) {
+    llavePrivada = null;
+    msg($("estadoLlave"), "No es una llave válida: " + e.message, "err");
+  }
+  $("archivoLlave").value = "";
+  actualizarBotones();
+};
+
+$("btnEntrar").onclick = async () => {
+  try {
+    const d = await enviar({ cmd: "desafio" }, "desafio");
+    const m = new TextEncoder().encode(`NautiControl-NVS|${d.mac}|${d.desafio}`);
+    const firma = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, llavePrivada, m);
+    mostrarInfo(await enviar({ cmd: "entrar", firma: aHex(firma) }, "info"));
+  } catch (e) {
+    msg($("estadoSesion"), "No se pudo entrar: " + e.message, "err");
+  }
+};
+$("btnSalir").onclick = async () => { try { mostrarInfo(await enviar({ cmd: "salir" }, "info")); } catch (e) {} };
+
+// ---------- Acciones ----------
+$("btnVincular").onclick = async () => {
+  ocupado = true; actualizarBotones();
+  msg($("estadoVincular"), "Buscando al monitor en todos los canales (hasta 60 s)…", "muted");
+  try {
+    const r = await enviar({ cmd: "vincular" }, "vincular", 75000);
+    if (r.vinculado) msg($("estadoVincular"), `Vinculado al monitor ${r.monitor}, canal ${r.canal}.`, "ok");
+    else msg($("estadoVincular"), "No se vinculó: el monitor no contestó. ¿Estaba en Vincular? Ponelo y probá de nuevo.", "err");
+  } catch (e) { msg($("estadoVincular"), "No se vinculó: " + e.message, "err"); }
+  ocupado = false;
+  try { mostrarInfo(await enviar({ cmd: "info" }, "info")); } catch (e) { actualizarBotones(); }
+};
+
+async function rele(n, on) {
+  try {
+    mostrarMedidas(await enviar({ cmd: "rele", n, on }, "medir"));
+    msg($("estadoReles"), `Relé ${n} ${on ? "prendido" : "apagado"} a mano.`, "ok");
+  } catch (e) { msg($("estadoReles"), `No se pudo: ${e.message}`, "err"); }
+}
+$("btnR1on").onclick = () => rele(1, true);
+$("btnR1off").onclick = () => rele(1, false);
+$("btnR2on").onclick = () => rele(2, true);
+$("btnR2off").onclick = () => rele(2, false);
+
+$("btnFabrica").onclick = async () => {
+  if (!confirm("¿Volver el nodo a fábrica? Se borran la vinculación y toda la configuración. Después hay que vincularlo de nuevo.")) return;
+  try {
+    await enviar({ cmd: "reset_fabrica" }, "reset_fabrica");
+    msg($("estadoFabrica"), "Listo: el nodo volvió a fábrica y se está reiniciando. La página se reconecta sola.", "ok");
+  } catch (e) { msg($("estadoFabrica"), "No se pudo: " + e.message, "err"); }
+};
+
+$("btnTerminar").onclick = async () => {
+  quiereConexion = false;
+  pararVivo();
+  try { await enviar({ cmd: "terminar" }, "terminar", 2000); } catch (e) {}
+  const t = tr; tr = null;
+  if (t) await t.cerrar();
+  info = null; sesion = false; permisoTotal = false;
+  $("btnConectar").disabled = false; $("btnDesconectar").disabled = true;
+  msg($("estadoConexion"), "Listo: el nodo se reinició y sigue su ciclo normal. Ya podés desenchufarlo.", "ok");
+  actualizarBotones();
+};
+
+actualizarBotones();
+</script>
+</body>
+</html>
