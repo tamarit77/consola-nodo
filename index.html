@@ -61,6 +61,11 @@
   #log { height: 220px; overflow: auto; background: var(--code); border-radius: 6px; padding: 8px;
          white-space: pre-wrap; font-family: Consolas, monospace; font-size: 12px; }
   .oculto { display: none !important; }
+  table.pines { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  table.pines th, table.pines td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; }
+  table.pines th { color: var(--muted); font-weight: 400; font-size: 14px; }
+  select.campo { font: inherit; min-height: 44px; padding: 4px 8px; border-radius: 8px;
+                 border: 1px solid var(--line); background: var(--panel); color: var(--text); }
   label.chk { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; }
   label.chk input { width: 22px; height: 22px; }
 </style>
@@ -104,6 +109,17 @@
     <div id="medidas" class="medidas"><div class="muted">—</div></div>
   </section>
 
+  <!-- 3b. Todos los puertos (nodo 1.8.26) -->
+  <section class="panel" id="panelPines">
+    <h2>Todos los puertos</h2>
+    <p class="nota">Lo que hay en cada conector, tal cual: los mV que llegan a IN1 e IN2 (J1), las salidas OUT1 y OUT2 (J2) y los 5 pines de J3.
+      En J3, <b>1</b> = 3,3 V y <b>0</b> = 0 V. Se actualiza con la casilla de arriba.
+      <span id="notaPinesTecnico">En el <b>Nodo Técnico</b>, con la llave, cada pin de J3 se puede poner como entrada o como salida; queda guardado.</span></p>
+    <div id="pines" class="medidas"><div class="muted">—</div></div>
+    <table class="pines" id="tablaJ3"><thead><tr><th>Pin de J3</th><th>Modo</th><th>Nivel</th><th id="thCambiar">Cambiar (Técnico, con la llave)</th></tr></thead><tbody></tbody></table>
+    <p id="estadoPines" class="muted"></p>
+  </section>
+
   <!-- 4. Llave -->
   <section class="panel">
     <h2>4. Llave de técnico</h2>
@@ -132,10 +148,25 @@
         <option value="3">Gases (en desarrollo)</option>
         <option value="5">Líquido: tanques (en desarrollo)</option>
         <option value="4">Anemómetro (en desarrollo)</option>
+        <option value="7">Técnico: puertos en crudo, para pruebas (1.8.26)</option>
       </select>
       <button id="btnTipo" disabled>Guardar tipo</button>
     </div>
     <p id="estadoTipo" class="muted"></p>
+
+    <h3 style="font-size:16px;margin:16px 0 8px">Intervalo: cada cuánto despierta y manda</h3>
+    <p class="nota">El nodo duerme y se despierta cada este tiempo para medir y mandar. Más corto = datos más seguidos, pero gasta más.
+      El monitor 4.1.2.28 toma el valor nuevo solo; si después lo cambiás en el monitor, vale el último. Necesita el firmware 1.8.26.</p>
+    <div class="fila">
+      <label for="selIntervalo" class="muted">Cada:</label>
+      <select id="selIntervalo" class="campo">
+        <option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option>
+        <option value="120">2 min</option><option value="300">5 min</option><option value="600">10 min</option>
+        <option value="900">15 min</option><option value="1800">30 min</option><option value="3600">1 h</option>
+      </select>
+      <button id="btnIntervalo" disabled>Guardar intervalo</button>
+    </div>
+    <p id="estadoIntervalo" class="muted"></p>
 
     <h3 style="font-size:16px;margin:16px 0 8px">Vincular con el monitor</h3>
     <p class="nota">Primero poné el monitor en <b>Vincular</b> (tenés 30 s) y después tocá este botón. El nodo busca al monitor en todos los canales durante 60 s.</p>
@@ -145,8 +176,8 @@
     <p id="estadoVincular" class="muted"></p>
 
     <div id="bloqueReles">
-      <h3 style="font-size:16px;margin:16px 0 8px">Probar los relés</h3>
-      <p class="nota">Se prenden o se apagan a mano para probar el cableado. Al terminar, vuelven a mandar las reglas que tiene configuradas.</p>
+      <h3 style="font-size:16px;margin:16px 0 8px" id="tituloReles">Probar los relés</h3>
+      <p class="nota" id="notaReles">Se prenden o se apagan a mano para probar el cableado. Al terminar, vuelven a mandar las reglas que tiene configuradas.</p>
       <div class="fila">
         <button id="btnR1on" class="sec" disabled>Prender relé 1</button>
         <button id="btnR1off" class="sec" disabled>Apagar relé 1</button>
@@ -182,7 +213,7 @@
       <div id="log"></div>
     </details>
   </section>
-  <p class="nota" id="pie">Consola del nodo 1.1 · para nodos 1.8.24 o más nuevos (tipo de nodo: 1.8.25)</p>
+  <p class="nota" id="pie">Consola del nodo 1.2 · para nodos 1.8.24 o más nuevos (tipo de nodo: 1.8.25; puertos, intervalo y Nodo Técnico: 1.8.26)</p>
 </main>
 
 <script>
@@ -192,7 +223,9 @@ const esAndroid = /Android/i.test(navigator.userAgent);
 const hayWebSerial = "serial" in navigator && !esAndroid;
 const hayWebUsb = "usb" in navigator;
 const VID_ESPRESSIF = 0x303a;
-const NOMBRES_TIPO = { 1: "Sentina", 2: "Energía", 3: "Gases", 4: "Anemómetro", 5: "Líquido (tanques)" };
+const NOMBRES_TIPO = { 1: "Sentina", 2: "Energía", 3: "Gases", 4: "Anemómetro", 5: "Líquido (tanques)", 7: "Técnico" };
+const TIPO_TECNICO = 7;
+let sinPines = false;        // firmware anterior a la 1.8.26: no tiene "pines"
 
 let tr = null;               // transporte abierto: { tipo, escribir(bytes), cerrar() }
 let quiereConexion = false;  // el usuario no tocó Desconectar: si se cae, se reconecta solo
@@ -412,10 +445,18 @@ function mostrarInfo(r) {
     ["Firmware", r.version],
     ["Placa", r.placa],
     ["MAC del nodo", r.mac.replace(/(..)(?!$)/g, "$1:")],
-    ["Intervalo de envío", textoIntervalo(r.intervalo_seg)],
+    ["Despierta y manda cada", textoIntervalo(r.intervalo_seg)],
     ["Configuración del monitor", r.cfg_version ? `versión ${r.cfg_version}` : "sin recibir (valores de fábrica)"],
   ];
+  // Desde 1.8.26: qué pasa si el monitor no contesta
+  if ("ausente" in r) {
+    filas.splice(5, 0, ["Si el monitor no contesta",
+      r.ausente ? `<span class="etiqueta warn">MODO AUSENTE</span> despierta cada ${textoIntervalo(r.intervalo_ausente_seg)} con un solo intento`
+                : `reintenta 3 veces a los 15 s y después despierta cada ${textoIntervalo(r.intervalo_ausente_seg)}` +
+                  (r.reintentos ? ` (va ${r.reintentos} de 3)` : "")]);
+  }
   if (r.salidas) { filas.push(["Relé 1", r.regla1]); filas.push(["Relé 2", r.regla2]); }
+  if (r.tipo === TIPO_TECNICO) filas.push(["Salidas", "a mano, desde esta consola (sin reglas)"]);
   if (r.tipo === 2) {
     filas.push(["Tensión baja", `batería 1: ${num(r.umbral_bajo1, 1)} V · batería 2: ${num(r.umbral_bajo2, 1)} V`]);
     filas.push(["Recupera", `${num(r.umbral_recupera, 1)} V`]);
@@ -424,7 +465,18 @@ function mostrarInfo(r) {
   }
   $("datosNodo").innerHTML = filas.map(([k, x]) => `<dt>${k}</dt><dd>${x ?? "—"}</dd>`).join("");
   if (r.tipo) $("selTipo").value = String(r.tipo);
-  $("bloqueReles").classList.toggle("oculto", !r.salidas);
+  if (typeof r.intervalo_seg === "number") $("selIntervalo").value = String(r.intervalo_seg);
+  const tecnico = r.tipo === TIPO_TECNICO;
+  $("bloqueReles").classList.toggle("oculto", !r.salidas && !tecnico);
+  $("tituloReles").textContent = tecnico ? "Salidas OUT1 y OUT2" : "Probar los relés";
+  $("notaReles").textContent = tecnico
+    ? "Nodo Técnico: quedan como las dejes, también dormido y después de reiniciar (hasta cambiarlas, volver a fábrica o cambiar el tipo). Con el módulo de relés, prendido = 0 V en el pin."
+    : "Se prenden o se apagan a mano para probar el cableado. Al terminar, vuelven a mandar las reglas que tiene configuradas.";
+  ["btnR1on", "btnR1off", "btnR2on", "btnR2off"].forEach((id, i) => {
+    $(id).textContent = `${i % 2 ? "Apagar" : "Prender"} ${tecnico ? "OUT" : "relé "}${i < 2 ? 1 : 2}`;
+  });
+  $("notaPinesTecnico").classList.toggle("oculto", !tecnico);
+  $("thCambiar").classList.toggle("oculto", !tecnico);
   sesion = !!r.sesion;
   permisoTotal = r.permiso === "total";
   msg($("estadoSesion"), sesion ? `Adentro como ${r.tecnico} (${permisoTotal ? "puede cambiar todo" : "solo lectura"}). La sesión se cierra a los 15 min sin uso.` : "", sesion ? "ok" : "muted");
@@ -451,9 +503,68 @@ function mostrarMedidas(m) {
   $("medidas").innerHTML = cajas.join("");
 }
 
+// ---------- Todos los puertos (nodo 1.8.26) ----------
+const MODOS_J3 = [["entrada", "Entrada"], ["pullup", "Entrada con pull-up"], ["pulldown", "Entrada con pull-down"],
+                  ["salida0", "Salida en 0 V"], ["salida1", "Salida en 3,3 V"]];
+let ultimosPines = null;
+const textoNivel = (n) => n ? "1 (3,3 V)" : "0 (0 V)";
+
+function mostrarPines(p) {
+  ultimosPines = p;
+  const caja = (nombre, valor, extra) => `<div class="medida"><div class="nombre">${nombre}</div><div class="grande">${valor}</div>${extra ? `<div class="nota">${extra}</div>` : ""}</div>`;
+  $("pines").innerHTML = [
+    caja("IN1 (J1)", `${p.in1_mv} mV`, "en el pin D0"),
+    caja("IN2 (J1)", `${p.in2_mv} mV`, "en el pin D1"),
+    caja("OUT1 (J2)", p.out1 ? "PRENDIDA" : "apagada", `pin D8 en ${textoNivel(p.out1_nivel)}`),
+    caja("OUT2 (J2)", p.out2 ? "PRENDIDA" : "apagada", `pin D9 en ${textoNivel(p.out2_nivel)}`),
+  ].join("");
+  const tec = p.tecnico;
+  const puede = tec && sesion && permisoTotal && !ocupado;
+  const tbody = $("tablaJ3").querySelector("tbody");
+  // No rearmar los controles mientras el usuario elige un modo
+  if (tbody.contains(document.activeElement)) {
+    p.j3.forEach((x, k) => { const c = tbody.rows[k] && tbody.rows[k].cells[2]; if (c) c.textContent = textoNivel(x.nivel); });
+    return;
+  }
+  tbody.innerHTML = p.j3.map((x) => {
+    const modo = x.modo === "salida" ? `salida en ${x.nivel ? "3,3 V" : "0 V"}` : x.modo === "pullup" ? "entrada con pull-up" : x.modo === "pulldown" ? "entrada con pull-down" : "entrada";
+    const actual = x.modo === "salida" ? "salida" + x.nivel : x.modo;
+    const ctrl = tec ? `<td><div class="fila"><select class="campo" data-pin="${x.pin}" ${puede ? "" : "disabled"}>${MODOS_J3.map(([v, t]) => `<option value="${v}"${v === actual ? " selected" : ""}>${t}</option>`).join("")}</select>` +
+                       `<button class="sec" data-aplicar="${x.pin}" ${puede ? "" : "disabled"}>Aplicar</button></div></td>` : "";
+    return `<tr><td><b>${x.pin}</b></td><td>${modo}</td><td>${textoNivel(x.nivel)}</td>${ctrl}</tr>`;
+  }).join("");
+  tbody.querySelectorAll("button[data-aplicar]").forEach(b => b.onclick = () => aplicarPin(b.dataset.aplicar));
+}
+
+async function aplicarPin(pin) {
+  const sel = $("tablaJ3").querySelector(`select[data-pin="${pin}"]`);
+  const v = sel.value;
+  const pedido = v.startsWith("salida") ? { cmd: "pin", pin, modo: "salida", nivel: Number(v.slice(-1)) } : { cmd: "pin", pin, modo: v };
+  try {
+    sel.blur();
+    mostrarPines(await enviar(pedido, "pines"));
+    msg($("estadoPines"), `${pin}: ${MODOS_J3.find(m => m[0] === v)[1]} (guardado en el nodo).`, "ok");
+  } catch (e) { msg($("estadoPines"), `No se pudo: ${e.message}`, "err"); }
+}
+
 async function medirUnaVez() {
   if (!tr || ocupado) return;
-  try { mostrarMedidas(await enviar({ cmd: "medir" }, "medir", 3000)); } catch (e) {}
+  // El Técnico no tiene "mediciones" aparte: sus mediciones son los puertos
+  if (!(info && info.tipo === TIPO_TECNICO)) {
+    try { mostrarMedidas(await enviar({ cmd: "medir" }, "medir", 3000)); } catch (e) {}
+  }
+  if (sinPines) return;
+  try {
+    const p = await enviar({ cmd: "pines" }, "pines", 3000);
+    mostrarPines(p);
+    if (p.tecnico) $("medidas").innerHTML = `<div class="nota">En el Nodo Técnico, todo está en <b>Todos los puertos</b>, abajo.</div>`;
+  } catch (e) {
+    if (/desconocido/i.test(e.message)) {
+      sinPines = true;
+      $("pines").innerHTML = `<div class="nota">Este nodo no muestra los puertos: hace falta el firmware 1.8.26.</div>`;
+      $("tablaJ3").classList.add("oculto");
+    }
+  }
 }
 function arrancarVivo() { pararVivo(); medirUnaVez(); timerVivo = setInterval(() => { if ($("chkVivo").checked) medirUnaVez(); }, 2000); }
 function pararVivo() { if (timerVivo) clearInterval(timerVivo); timerVivo = null; }
@@ -463,12 +574,13 @@ function actualizarBotones() {
   $("btnEntrar").disabled = !(con && llavePrivada && !sesion);
   $("btnSalir").disabled = !(con && sesion);
   const puede = con && sesion && permisoTotal && !ocupado;
-  ["btnTipo", "btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).disabled = !puede);
+  ["btnTipo", "btnIntervalo", "btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).disabled = !puede);
+  if (ultimosPines && !ocupado) mostrarPines(ultimosPines);   // Habilita o no los controles de J3
   // Sin tipo, vincular no sirve (el nodo no funciona hasta elegirlo)
   if (puede && info && !info.tipo) $("btnVincular").disabled = true;
   $("btnTerminar").disabled = !con || ocupado;
   const motivo = !con ? "Primero conectá el nodo." : !sesion ? "Entrá con tu llave de técnico (paso 4)." : !permisoTotal ? "Tu llave es de solo lectura." : "";
-  ["btnTipo", "btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).title = motivo);
+  ["btnTipo", "btnIntervalo", "btnVincular", "btnR1on", "btnR1off", "btnR2on", "btnR2off", "btnFabrica"].forEach(id => $(id).title = motivo);
 }
 
 // ---------- Llave ----------
@@ -531,10 +643,26 @@ $("btnTipo").onclick = async () => {
 
 async function rele(n, on) {
   try {
+    // Técnico (1.8.26): contesta con "pines" y la salida queda guardada
+    if (info && info.tipo === TIPO_TECNICO) {
+      mostrarPines(await enviar({ cmd: "rele", n, on }, "pines"));
+      msg($("estadoReles"), `OUT${n} ${on ? "prendida" : "apagada"} (guardado en el nodo).`, "ok");
+      return;
+    }
     mostrarMedidas(await enviar({ cmd: "rele", n, on }, "medir"));
     msg($("estadoReles"), `Relé ${n} ${on ? "prendido" : "apagado"} a mano.`, "ok");
   } catch (e) { msg($("estadoReles"), `No se pudo: ${e.message}`, "err"); }
 }
+
+$("btnIntervalo").onclick = async () => {
+  const seg = Number($("selIntervalo").value);
+  try {
+    mostrarInfo(await enviar({ cmd: "intervalo", seg }, "info"));
+    msg($("estadoIntervalo"), `Listo: despierta cada ${textoIntervalo(seg)} (desde el próximo sueño).`, "ok");
+  } catch (e) {
+    msg($("estadoIntervalo"), "No se pudo: " + e.message + (/desconocido/i.test(e.message) ? " (hace falta el firmware 1.8.26)" : ""), "err");
+  }
+};
 $("btnR1on").onclick = () => rele(1, true);
 $("btnR1off").onclick = () => rele(1, false);
 $("btnR2on").onclick = () => rele(2, true);
